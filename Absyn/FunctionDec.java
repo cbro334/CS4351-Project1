@@ -14,4 +14,5 @@ public class FunctionDec extends Dec {
     pos=p; name=n; params=a; result=r; body=b; next=x;
   }
   public boolean leaf = true;
+  public Semant.FunEntry entry;
 }
