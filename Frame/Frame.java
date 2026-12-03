@@ -4,13 +4,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import Temp.label;
+import Temp.Label;
 
 public abstract class Frame {
-    private label name;
+    private Label name;
     private List<Access> formalAccesses;
 
-    protected Frame(label name, List<Access> formals) {
+    protected Frame(Label name, List<Access> formals) {
         if (name == null) {
             throw new IllegalArgumentException("Frame name cannot be null");
         }
@@ -21,7 +21,7 @@ public abstract class Frame {
         this.formalAccesses = new ArrayList<>(formals);
     }
 
-    public label name() {
+    public Label name() {
         return name;
     }
 
@@ -54,4 +54,4 @@ public abstract class Frame {
       //abstract public Temp.TempList registers();
 }
 
-}
+

@@ -23,7 +23,7 @@ public class Main {
             writer.println(d.data);
           } else {
             ProcFrag p = (ProcFrag)f;
-            writer.println(p.frame.name + ":");
+            writer.println(p.frame.name()+ ":");
             if (p.body != null)
               printer.prStm(p.body);
           }
@@ -31,4 +31,4 @@ public class Main {
       }
     }
   }
-}}
+}

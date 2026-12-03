@@ -169,7 +169,7 @@ public class Translate {
   //Function Calls (No static links)
 
   private Tree.Exp CallExp(Label fnLabel, ExpList args) {
-    return CALL(NAME(fnLable), ExpList(args));
+    return CALL(NAME(fnLabel), ExpList(args));
   }
   //call throgh function pointer: (*fp)(args)
   public Exp IndirectCallExp(Exp fnPtr, ExpList args, boolean isVoid) {
@@ -291,18 +291,6 @@ public class Translate {
           initRecord(r, i + wordSize, init.tail, wordSize));
   }
 
-  public Exp SeqExp(ExpList e) {
-    if (e == null)
-      return new Nx(null);
-    Tree.Stm stm = null;
-    for (; e.tail != null; e = e.tail)
-      stm = SEQ(stm, e.head.unNx());
-    Tree.Exp result = e.head.unEx();
-    if (result == null)
-      return new Nx(SEQ(stm, e.head.unNx()));
-    return new Ex(ESEQ(stm, result));
-  }
-
   //C: assignment is an expression yielding the stored value
   public Exp AssignExp(Exp lhs, Exp rhs) {
     Tree.Exp dst = lhs.unEx();
@@ -313,7 +301,7 @@ public class Translate {
             Temp addr = new Temp();
             Temp val = new Temp();
             Tree.Exp sizedDst = MEM(TEMP(addr), mem.size);
-            return new Ex(ESEQ(SEW(MOVE(TEMP(addr), mem.exp),
+            return new Ex(ESEQ(SEQ(MOVE(TEMP(addr), mem.exp),
                                             SEQ(MOVE(TEMP(val), src),
                                                     MOVE(sizedDst, TEMP(val)))),
                                     sizedDst));
@@ -359,14 +347,14 @@ public class Translate {
     Tree.Stm condStm = (test == null) ? JUMP(bodyLabel) : test.unCx(bodyLabel, done);
     Tree.Stm stepStm = (step == null) ? null : step.unNx();
     return new Nx
-      (SEQ, initStm,
+       (SEQ(initStm,
        SEQ(LABEL(condLabel),
                SEQ(condStm,
                        SEQ(LABEL(bodyLabel),
                                SEQ(body.unNx(),
                                        SEQ(LABEL(stepLabel),
                                                SEQ(stepStm,
-                                                       SEQ(JUMP(condLabel), LABEL(done)))))))));
+                                                       SEQ(JUMP(condLabel), LABEL(done))))))))));
   }
 
   public Exp BreakExp(Label done) {
