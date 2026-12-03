@@ -15,80 +15,89 @@ class IfThenElseExp extends Exp {
   }
 
   Tree.Stm unCx(Label tt, Label ff) {
-    Tree.Stm aStm = a.unCx(tt, ff);
-    if (aStm instanceof Tree.JUMP) {
-      Tree.JUMP aJump = (Tree.JUMP)aStm;
-      if (aJump.exp instanceof Tree.NAME) {
-        Tree.NAME aName = (Tree.NAME)aJump.exp;
-        aStm = null;
-        t = aName.label;
-      }
-    }
-    Tree.Stm bStm = b.unCx(tt, ff);
-    if (bStm instanceof Tree.JUMP) {
-      Tree.JUMP bJump = (Tree.JUMP)bStm;
-      if (bJump.exp instanceof Tree.NAME) {
-        Tree.NAME bName = (Tree.NAME)bJump.exp;
-        bStm = null;
-        f = bName.label;
-      }
-    }
+          //ternary expression can appear inside conditions
+          //if b == null (stm if), unCx isn't called
+          if (b == null) {
+                  return new Tree.SEQ(cond.unCx(t, ff), new Tree.SEQ(new Tree.LABEL(t), a.unCx(tt, ff)));
+          }
 
-    Tree.Stm condStm = cond.unCx(t, f);
+          Tree.Stm aStm = a.unCx(tt, ff);
+          if (aStm instanceof Tree.JUMP) {
+                  Tree.JUMP aJump = (Tree.JUMP)aStm;
+                  if (aJump.exp instanceof Tree.NAME) {
+                          aStm = null;
+                          t = ((Tree.NAME)aJump.exp).label;
+                  }
+          }
 
-    if (aStm == null && bStm == null)
-      return condStm;
-    if (aStm == null)
-      return new Tree.SEQ(condStm, new Tree.SEQ(new Tree.LABEL(f), bStm));
-    if (bStm == null)
-      return new Tree.SEQ(condStm, new Tree.SEQ(new Tree.LABEL(t), aStm));
-    return new Tree.SEQ(condStm,
-                        new Tree.SEQ(new Tree.SEQ(new Tree.LABEL(t), aStm),
-                                     new Tree.SEQ(new Tree.LABEL(f), bStm)));
+          Tree.Stm bStm = b.unCx(tt, ff);
+          if (bStm instanceof Tree.JUMP) {
+                  Tree.JUMP bJump = (Tree.JUMP)bStm;
+                  if (bJump.exp instanceof Tree.NAME) {
+                          bStm = null;
+                          f = ((Tree.NAME)bJump.exp).label;
+                  }
+          }
+
+          Tree.Stm condStm = cond.unCx(t, f);
+
+          if (aStm == null && bStm == null){
+                  return condStm;
+          }
+          if (aStm == null) {
+                  return new Tree.SEQ(condStm, new Tree.SEQ(new Tree.LABEL(f), bStm));
+          }
+          if (bStm == null) {
+                  return new Tree.SEQ(condStm, new Tree.SEQ(new Tree.LABEL(t), aStm));
+          }
+          return new Tree.SEQ(condStm, new Tree.SEQ(new Tree.SEQ(new Tree.LABEL(t), aStm), new Tree.SEQ(new Tree.LABEL(f), bStm)));
   }
 
   Tree.Exp unEx() {
-    Temp r = new Temp();
-    Tree.Exp aExp = a.unEx();
-    if (aExp == null)
-      return null;
-    Tree.Exp bExp = b.unEx();
-    if (bExp == null)
-      return null;
-    return new Tree.ESEQ
-      (new Tree.SEQ
-       (new Tree.SEQ(cond.unCx(t, f),
-                     new Tree.SEQ(new Tree.SEQ
-                                  (new Tree.LABEL(t),
-                                   new Tree.SEQ
-                                   (new Tree.MOVE(new Tree.TEMP(r), aExp),
-                                    new Tree.JUMP(join))),
-                                  new Tree.SEQ
-                                  (new Tree.LABEL(f),
-                                   new Tree.SEQ
-                                   (new Tree.MOVE(new Tree.TEMP(r), bExp),
-                                    new Tree.JUMP(join))))),
-        new Tree.LABEL(join)),
-       new Tree.TEMP(r));
+        //if-without-else or void ternary expr can't yield value
+        if (a == null || b == null){
+                return null;
+        }
+
+        Tree.Exp aExp = a.unEx();
+        Tree.Exp bExp = b.unEx();
+        if (aExp == null || bExp == null) {
+                return null;
+        }
+
+        Temp r = new Temp();
+        return new Tree.ESEQ(
+                        new Tree.SEQ(
+                                new Tree.SEQ(cond.unCx(t, f), new Tree.SEQ(
+                                                new Tree.SEQ(
+                                                        new Tree.LABEL(t), new Tree.SEQ(
+                                                                new Tree.MOVE(
+                                                                        new Tree.TEMP(r), aExp), new Tree.JUMP(join))), new Tree.SEQ(
+                                                        new Tree.LABEL(f), new Tree.SEQ(
+                                                                new Tree.MOVE(
+                                                                        new Tree.TEMP(r), bExp), new Tree.JUMP(join))))),
+                                new Tree.LABEL(join)),
+                        new Tree.TEMP(r));
   }
 
   Tree.Stm unNx() {
-    Tree.Stm aStm = a.unNx();
+    Tree.Stm aStm = (a == null) ? null : a.unNx();
     if (aStm == null)
       t = join;
     else
       aStm = new Tree.SEQ(new Tree.SEQ(new Tree.LABEL(t), aStm),
                           new Tree.JUMP(join));
 
-    Tree.Stm bStm = b.unNx();
+    Tree.Stm bStm = (b == null) ? null : b.unNx();
     if (bStm == null)
       f = join;
     else
       bStm = new Tree.SEQ(new Tree.SEQ(new Tree.LABEL(f), bStm),
                           new Tree.JUMP(join));
 
-    if (aStm == null && bStm == null)
+    if (aStm == null && bStm == null){
       return cond.unNx();
+    }
 
     Tree.Stm condStm = cond.unCx(t, f);
 
