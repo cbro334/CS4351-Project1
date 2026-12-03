@@ -13,12 +13,12 @@ public class Translate {
   private Frag frags;
   public void procEntryExit(Level level, Exp body) {
     Frame.Frame myframe = level.frame;
-    Tree.Exp bodyExp = body.unEx();
+    Tree.Exp bodyExp = (body == null) ? null : body.unEx();
     Tree.Stm bodyStm;
     if (bodyExp != null)
       bodyStm = MOVE(TEMP(myframe.RV()), bodyExp);
     else
-      bodyStm = body.unNx();
+      bodyStm = (body == null) ? null : body.unNx();
     ProcFrag frag = new ProcFrag(myframe.procEntryExit1(bodyStm), myframe);
     frag.next = frags;
     frags = frag;
@@ -39,8 +39,13 @@ public class Translate {
   private static Tree.Exp BINOP(int binop, Tree.Exp left, Tree.Exp right) {
     return new Tree.BINOP(binop, left, right);
   }
+  //l-values of different memory sizes
+  private static Tree.Exp MEM(Tree.Exp exp, int size) {
+    return new Tree.MEM(exp, size);
+  }
+  //default memory size for word/int
   private static Tree.Exp MEM(Tree.Exp exp) {
-    return new Tree.MEM(exp);
+    return new Tree.MEM(exp, 4);
   }
   private static Tree.Exp CALL(Tree.Exp func, Tree.ExpList args) {
     return new Tree.CALL(func, args);
@@ -60,8 +65,7 @@ public class Translate {
   private static Tree.Stm JUMP(Label target) {
     return new Tree.JUMP(target);
   }
-  private static
-  Tree.Stm CJUMP(int relop, Tree.Exp l, Tree.Exp r, Label t, Label f) {
+  private static Tree.Stm CJUMP(int relop, Tree.Exp l, Tree.Exp r, Label t, Label f) {
     return new Tree.CJUMP(relop, l, r, t, f);
   }
   private static Tree.Stm SEQ(Tree.Stm left, Tree.Stm right) {
@@ -91,46 +95,54 @@ public class Translate {
     return new Ex(CONST(0));
   }
 
-  public Exp SimpleVar(Access access, Level level) {
+  //C L-values w/different memory sizes
+
+  //variables types w/explicit bytes
+  public Exp SimpleVar(Access access, Level level, int size) {
+    //global / static variable; no stack frame
+    if (access.home == null) {
+            return new Ex(MEM(access.acc.exp(null), size));
+    }
+    //local variables; in current frame
     Tree.Exp fp = TEMP(level.frame.FP());
-    for (Level l = level; l != access.home; l = l.parent)
-      fp = l.frame.formals.head.exp(fp);
-    return new Ex(access.acc.exp(fp));
+    return new Ex(access.acc.exp(fp, size));
   }
 
-  public Exp FieldVar(Exp record, int index) {
-    Label bad = frame.badPtr();
-    Label ok = new Label();
-    Temp r = new Temp();
-    index *= frame.wordSize();
-    return new Ex
-      (ESEQ(SEQ(MOVE(TEMP(r), record.unEx()),
-                SEQ(CJUMP(CJUMP.EQ, TEMP(r), CONST(0), bad, ok),
-                    LABEL(ok))),
-            MEM(BINOP(BINOP.PLUS, TEMP(r), CONST(index)))));
+  //Struct/Union member access: base_addr + byteOffset, Loaded w/fieldSize
+  //isArrow t: ptr ->field, f:(&struct).field
+  public Exp FieldVar(Exp base, int byteOffset, int fieldSize, boolean isArrow) {
+    Tree.Exp addr = isArrow ? base.unEx() : AddressOf(base).unEx();
+    if (byteOffset != 0) {
+            addr = BINOP(BINOP.PLUS, addr, CONST(byteOffset));
+    }
+    return new Ex(MEM(addr, fieldSize));
   }
 
-  public Exp SubscriptVar(Exp array, Exp index) {
-    Label bad = frame.badSub();
-    Label check = new Label();
-    Label ok = new Label();
-    Temp a = new Temp();
-    Temp i = new Temp();
-    int size = frame.wordSize();
-    return new Ex
-      (ESEQ
-       (SEQ
-        (MOVE(TEMP(a), array.unEx()),
-         SEQ(MOVE(TEMP(i), index.unEx()),
-             SEQ(CJUMP(CJUMP.LT, TEMP(i), CONST(0), bad, check),
-                 SEQ(LABEL(check),
-                     SEQ(CJUMP(CJUMP.GT, TEMP(i),
-                               MEM(BINOP(BINOP.PLUS, TEMP(a), CONST(-size))),
-                               bad, ok),
-                         LABEL(ok)))))),
-        MEM(BINOP(BINOP.PLUS, TEMP(a),
-                  BINOP(BINOP.MUL, TEMP(i), CONST(size))))));
+  //C array subscripting: *(base + index * elemSize)
+  //no length header + no implicit bounds checks
+  public Exp SubscriptVar(Exp base, Exp index, int elemSize) {
+    Tree.Exp offset = (elemSize == 1)
+            ? index.unEx()
+            : BINOP(BINOP.MUL, index.unEx(), CONST(elemSize));
+    Tree.Exp addr = BINOP(BINOP.PLUS, base.unEx(), offset);
+    return new Ex(MEM(addr, elemSize));
   }
+
+  //Pointer dereference: *ptr
+  public Exp DerefVar(Exp ptr, int targetSize) {
+          return new Ex(MEM(ptr.unEx(), targetSize));
+  }
+
+  //Address-of operator
+  public Exp AddressOf(Exp lvalue) {
+          Tree.Exp e = lvalue.unEx();
+          if (e instanceof Tree.MEM) {
+                  return new Ex(((Tree.MEM)e).exp);
+          }
+          throw new Error("Translate.AddressOf: expression is not an addressable l-value");
+  }
+
+  //Literals + Constants
 
   public Exp NilExp() {
     return new Ex(CONST(0));
@@ -154,29 +166,45 @@ public class Translate {
     return new Ex(NAME(lab));
   }
 
-  private Tree.Exp CallExp(Symbol f, ExpList args, Level from) {
-    return frame.externalCall(f.toString(), ExpList(args));
+  //Function Calls (No static links)
+
+  private Tree.Exp CallExp(Label fnLabel, ExpList args) {
+    return CALL(NAME(fnLable), ExpList(args));
   }
-  private Tree.Exp CallExp(Level f, ExpList args, Level from) {
-    Tree.Exp fp = TEMP(from.frame.FP());
-    if (f.parent != from)
-      for (Level l = from; l != f.parent; l = l.parent)
-        fp = l.frame.formals.head.exp(fp);
-    return CALL(NAME(f.frame.name), ExpList(fp, ExpList(args))) ;
+  //call throgh function pointer: (*fp)(args)
+  public Exp IndirectCallExp(Exp fnPtr, ExpList args, boolean isVoid) {
+          Tree.Exp call = CALL(fnPtr.unEx(), ExpList(args));
+          return isVoid ? (Exp)new Nx(UEXP(call)) : (Exp)new Ex(call);
   }
 
-  public Exp FunExp(Symbol f, ExpList args, Level from) {
-    return new Ex(CallExp(f, args, from));
+  public Exp FunExp(Label fnLabel, ExpList args) {
+          return new Ex(CallExp(fnLabel, args));
   }
-  public Exp FunExp(Level f, ExpList args, Level from) {
-    return new Ex(CallExp(f, args, from));
+
+  public Exp ProcExp(Label fnLabel, ExpList args) {
+          return new Nx(UEXP(CallExp(fnLabel, args)));
   }
-  public Exp ProcExp(Symbol f, ExpList args, Level from) {
-    return new Nx(UEXP(CallExp(f, args, from)));
+
+  //Operators + Pointer Arithmetic
+
+  //Pointer + integer / Pointer
+  public Exp PtrArithExp(int op, Exp ptr, Exp idx, int pointeeSize) {
+          Tree.Exp scaled = (pointeeSize == 1)
+                  ? idx.unEx()
+                  : BINOP(BINOP.MUL, idx.unEx(), CONST(pointeeSize));
+          int binop = (op == Absyn.OpExp.PLUS) ? BINOP.PLUS : BINOP.MINUS;
+          return new Ex(BINOP(binop, ptr.unEx(), scaled));
   }
-  public Exp ProcExp(Level f, ExpList args, Level from) {
-    return new Nx(UEXP(CallExp(f, args, from)));
+
+  //Pointer - Pointer -> (p1 - p2) / pointeeSize
+  public Exp PtrDiffExp(Exp p1, Exp p2, int pointeeSize) {
+          Tree.Exp diff = BINOP(BINOP.MINUS, p1.unEx(), p2.unEx());
+          if (pointeeSize > 1) {
+                  diff = BINOP(BINOP.DIV, diff, CONST(pointeeSize));
+          }
+          return new Ex(diff);
   }
+
 
   public Exp OpExp(int op, Exp left, Exp right) {
     switch(op) {
@@ -203,6 +231,23 @@ public class Translate {
     default:
       throw new Error("Translate.OpExp");
     }
+  }
+
+  //Stms + C Control Flow
+
+  public Exp SeqExp(ExpList e) {
+          if (e == null){
+                  return new Nx(null);
+          }
+          Tree.Stm stm = null;
+          for (; e.tail != null; e = e.tail){
+                  stm = SEQ(stm, e.head.unNx());
+          }
+          Tree.Exp result = e.head.unEx();
+          if (result == null) {
+                  return new Nx(SEQ(stm, e.head.unNx()));
+          }
+          return new Ex(ESEQ(stm, result));
   }
 
   public Exp StrOpExp(int op, Exp left, Exp right) {
@@ -258,8 +303,33 @@ public class Translate {
     return new Ex(ESEQ(stm, result));
   }
 
+  //C: assignment is an expression yielding the stored value
   public Exp AssignExp(Exp lhs, Exp rhs) {
-    return new Nx(MOVE(lhs.unEx(), rhs.unEx()));
+    Tree.Exp dst = lhs.unEx();
+    Tree.Exp src = rhs.unEx();
+    //if dst is mem: compute address once so side effect trigger once
+    if (dst instanceof Tree.MEM) {
+            Tree.MEM mem = (Tree.MEM)dst;
+            Temp addr = new Temp();
+            Temp val = new Temp();
+            Tree.Exp sizedDst = MEM(TEMP(addr), mem.size);
+            return new Ex(ESEQ(SEW(MOVE(TEMP(addr), mem.exp),
+                                            SEQ(MOVE(TEMP(val), src),
+                                                    MOVE(sizedDst, TEMP(val)))),
+                                    sizedDst));
+    }
+    return new Ex(ESEQ(MOVE(dst, src), dst));
+  }
+
+  //Struct / Aggregate block copy
+  public Exp StructAssignExp(Exp lhs, Exp rhs, int totalBytes) {
+          Tree.Exp dstAddr = AddressOf(lhs).unEx();
+          Tree.Exp srcAddr = AddressOf(rhs).unEx();
+          Tree.Exp call = frame.externalCall("memcpy",
+                          ExpList(dstAddr,
+                                  ExpList(srcAddr,
+                                          ExpList(CONST(totalBytes)))));
+          return new Ex(ESEQ(UEXP(call), dstAddr));
   }
 
   public Exp IfExp(Exp cc, Exp aa, Exp bb) {
@@ -274,29 +344,44 @@ public class Translate {
                       LABEL(done)));
   }
 
-  public Exp ForExp(Access i, Exp lo, Exp hi, Exp body, Label done) {
-    Label b = new Label();
-    Label inc = new Label();
-    Temp limit = new Temp();
-    Temp home = i.home.frame.FP();
+  //C: dowhile loop
+  public Exp DoWhileExp(Exp body, Exp test, Label done) {
+          Label b = new Label();
+          return new Nx(SEQ(SEQ(LABEL(b), body.unNx()),
+                                  SEQ(test.unCx(b, done), LABEL(done))));
+  }
+
+  //C: for loop
+  public Exp ForExp(Exp init, Exp test, Exp step, Exp body, Label stepLabel, Label done) {
+    Label condLabel = new Label();
+    Label bodyLabel = new Label();
+    Tree.Stm initStm = (init == null) ? null : init.unNx();
+    Tree.Stm condStm = (test == null) ? JUMP(bodyLabel) : test.unCx(bodyLabel, done);
+    Tree.Stm stepStm = (step == null) ? null : step.unNx();
     return new Nx
-      (SEQ
-       (SEQ
-        (SEQ(SEQ(MOVE(i.acc.exp(TEMP(home)), lo.unEx()),
-                 MOVE(TEMP(limit), hi.unEx())),
-             CJUMP(CJUMP.LE, i.acc.exp(TEMP(home)), TEMP(limit), b, done)),
-         SEQ(SEQ
-             (SEQ(LABEL(b), body.unNx()),
-              CJUMP(CJUMP.LT, i.acc.exp(TEMP(home)), TEMP(limit), inc, done)),
-             SEQ(SEQ(LABEL(inc),
-                     MOVE(i.acc.exp(TEMP(home)),
-                          BINOP(BINOP.PLUS, i.acc.exp(TEMP(home)), CONST(1)))),
-                 JUMP(b)))),
-        LABEL(done)));
+      (SEQ, initStm,
+       SEQ(LABEL(condLabel),
+               SEQ(condStm,
+                       SEQ(LABEL(bodyLabel),
+                               SEQ(body.unNx(),
+                                       SEQ(LABEL(stepLabel),
+                                               SEQ(stepStm,
+                                                       SEQ(JUMP(condLabel), LABEL(done)))))))));
   }
 
   public Exp BreakExp(Label done) {
-    return new Nx(JUMP(done));
+          return new Nx(JUMP(done));
+  }
+
+  public Exp ContinueExp(Label stepLabel) {
+          return new Nx(JUMP(stepLabel));
+  }
+
+  public Exp ReturnExp(Exp val, Level level) {
+          if (val == null) {
+                  return new Nx(JUMP(level.frame.epilogueLabel()));
+          }
+          return new Nx(SEQ(MOVE(TEMP(level.frame.RV()), val.unEx()),JUMP(level.frame.epilogueLabel())));
   }
 
   public Exp LetExp(ExpList lets, Exp body) {
@@ -315,7 +400,10 @@ public class Translate {
                           ExpList(size.unEx(), ExpList(init.unEx()))));
   }
 
-  public Exp VarDec(Access a, Exp init) {
+  public Exp VarDec(Access a, Exp init, int size) {
+          if (init == null) {
+                  return new Nx(null);
+          }
     return new Nx(MOVE(a.acc.exp(TEMP(a.home.frame.FP())), init.unEx()));
   }
 
