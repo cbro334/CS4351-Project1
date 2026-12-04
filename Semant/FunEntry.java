@@ -1,15 +1,19 @@
 package Semant;
+import Temp.Label;
 
 public class FunEntry extends Entry {
-  Translate.Level level;
-  public Types.RECORD formals;
-  public Types.Type result;
-  FunEntry(Types.RECORD f, Types.Type r) {
-    this(null, f, r);
-  }
-  FunEntry(Translate.Level v, Types.RECORD f, Types.Type r) {
-    level = v;
-    formals = f;
-    result = r;
-  }
+	public Label label; 
+	public Types.RECORD formals;
+	public Types.Type result; 
+	public boolean isDefined;
+public FunEntry(Label l, Types.RECORD f, Types.Type r) {
+	this(l, f, r, false);
+}
+public FunEntry(Label l, Types.RECORD f, Types.Type r, boolean defined){
+
+	label =l;
+	formals = f; 
+	result = r;
+	isDefined = defined;
+ }
 }

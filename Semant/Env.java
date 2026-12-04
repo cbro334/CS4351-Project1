@@ -1,19 +1,20 @@
 package Semant;
 import Symbol.Symbol;
 import Symbol.Table;
+import Temp.Label;
 import Types.NAME;
 import Types.RECORD;
 import Types.Type;
-class Env {
-  Table venv;                   // value environment
-  Table tenv;                   // type environment
+
+ class Env {
+  Table venv;
+  Table tenv;
   ErrorMsg.ErrorMsg errorMsg;
 
-  private static Symbol sym(String s) {
+ private static Symbol sym(String s) {
     return Symbol.symbol(s);
   }
 
-  private static final Types.VOID VOID = Semant.VOID;
   private static RECORD RECORD(Symbol n, Type t, RECORD x) {
     return new RECORD(n, t, x);
   }
@@ -21,38 +22,33 @@ class Env {
     return new RECORD(n, t, null);
   }
 
-  private static FunEntry FunEntry(RECORD f, Type r) {
-    return new FunEntry(f, r);
-  }
-
   Env(ErrorMsg.ErrorMsg err) {
     errorMsg = err;
     venv = new Table();
     tenv = new Table();
 
-    // initialize tenv and venv with predefined identifiers
     NAME INT = new NAME(sym("int"));
     INT.bind(Semant.INT);
     tenv.put(sym("int"), INT);
+
+    NAME CHAR = new NAME(sym("char"));
+    CHAR.bind(Semant.CHAR);
+    tenv.put(sym("char"), CHAR);
+
+    NAME VOID = new NAME(sym("void"));
+    VOID.bind(Semant.VOID);
+    tenv.put(sym("void"), VOID);
 
     NAME STRING = new NAME(sym("string"));
     STRING.bind(Semant.STRING);
     tenv.put(sym("string"), STRING);
 
-    venv.put(sym("print"),     FunEntry(RECORD(sym("s"), STRING), VOID));
-    venv.put(sym("flush"),     FunEntry(null, VOID));
-    venv.put(sym("getchar"),   FunEntry(null, STRING));
-    venv.put(sym("ord"),       FunEntry(RECORD(sym("s"), STRING), INT));
-    venv.put(sym("chr"),       FunEntry(RECORD(sym("i"), INT), STRING));
-    venv.put(sym("size"),      FunEntry(RECORD(sym("s"), STRING), INT));
-    venv.put(sym("substring"), FunEntry(RECORD(sym("s"), STRING,
-                                               RECORD(sym("first"), INT,
-                                                      RECORD(sym("n"), INT))),
-                                        STRING));
-    venv.put(sym("concat"),    FunEntry(RECORD(sym("s1"), STRING,
-                                               RECORD(sym("s2"), STRING)),
-                                        STRING));
-    venv.put(sym("not"),       FunEntry(RECORD(sym("i"), INT), INT));
-    venv.put(sym("exit"),      FunEntry(RECORD(sym("i"), INT), VOID));
+     venv.put(sym("printf"), new FunEntry(new Label("prinf"), RECORD(sym("fmt"),
+         new Types.POINTER(Semant.CHAR)), Semant.INT));
+     venv.put(sym("malloc"), new FunEntry(new Label("malloc"), RECORD(sym("size"),
+         Semant.INT), new Types.POINTER(Semant.VOID)));
+     venv.put(sym("free"),   new FunEntry(new Label("free"),   RECORD(sym("ptr"),
+         new Types.POINTER(Semant.VOID)), Semant.VOID));
   }
 }
+

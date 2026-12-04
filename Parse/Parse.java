@@ -2,7 +2,7 @@ package Parse;
 public class Parse {
 
   public ErrorMsg.ErrorMsg errorMsg;
-  public Absyn.Exp absyn;
+  public Absyn.ProgramNode absyn;
 
   public Parse(String filename) {
       errorMsg = new ErrorMsg.ErrorMsg(filename);
@@ -16,7 +16,7 @@ public class Parse {
       /* open input files, etc. here */
 
       try {
-        absyn = (Absyn.Exp)(parser./*debug_*/parse().value);
+        absyn = (Absyn.ProgramNode)(parser./*debug_*/parse().value);
       } catch (Throwable e) {
         e.printStackTrace();
         throw new Error(e.toString());

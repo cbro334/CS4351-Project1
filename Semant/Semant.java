@@ -1,539 +1,549 @@
 package Semant;
-import Translate.Exp;
-import Types.Type;
-import java.util.Hashtable;
-import Translate.Level;
+
+import Symbol.Symbol;
+import Temp.Label;
 import Translate.Access;
 import Translate.AccessList;
-import Translate.Translate;
+import Translate.Exp;
 import Translate.ExpList;
 import Translate.Frag;
+import Translate.Level;
+import Translate.Translate;
+import Types.Type;
 
 public class Semant {
   Env env;
   Translate translate;
   Level level;
+  Label breakLabel = null;
+  Label continueLabel = null;
+  Type currentReturnType = VOID;
+
   public Semant(Translate translate, ErrorMsg.ErrorMsg err) {
     this(new Env(err), translate, new Level(translate.frame));
   }
+
   Semant(Env e, Translate t, Level l) {
     env = e;
     translate = t;
     level = l;
   }
 
-  public Frag transProg(Absyn.Exp exp) {
-    new FindEscape.FindEscape(exp);
-    level = new Level(level, Symbol.Symbol.symbol("tigermain"), null);
-    ExpTy body = transExp(exp);
-    translate.procEntryExit(level, body.exp);
-    return translate.getResult();
-  }
+  static final Types.VOID   VOID   = new Types.VOID();
+  static final Types.INT    INT    = new Types.INT();
+  static final Types.CHAR   CHAR   = new Types.CHAR();
+  static final Types.STRING STRING = new Types.STRING();
+  static final Types.NIL    NIL    = new Types.NIL();
 
   private void error(int pos, String msg) {
     env.errorMsg.error(pos, msg);
   }
 
-  static final Types.VOID   VOID   = new Types.VOID();
-  static final Types.INT    INT    = new Types.INT();
-  static final Types.STRING STRING = new Types.STRING();
-  static final Types.NIL    NIL    = new Types.NIL();
-
-  private Exp checkInt(ExpTy et, int pos) {
-    if (!INT.coerceTo(et.ty))
-      error(pos, "integer required");
-    return et.exp;
+  public Frag transProg(Absyn.ProgramNode prog) {
+    if (prog == null) return translate.getResult();
+    new FindEscape.FindEscape(prog);
+    for (Absyn.DecList d = prog.declarations; d != null; d = d.tail) {
+      transTopDec(d.head);
+    }
+    return translate.getResult();
   }
 
-  private Exp checkComparable(ExpTy et, int pos) {
-    Type a = et.ty.actual();
-    if (!(a instanceof Types.INT
-          || a instanceof Types.STRING
-          || a instanceof Types.NIL
-          || a instanceof Types.RECORD
-          || a instanceof Types.ARRAY))
-      error(pos, "integer, string, nil, record or array required");
-    return et.exp;
+  private int sizeOf(Type t) {
+    if (t == null) return 4;
+    Type a = t.actual();
+    if (a instanceof Types.CHAR) return 1;
+    if (a instanceof Types.INT) return 4;
+    if (a instanceof Types.POINTER || a instanceof Types.STRING || a instanceof Types.FUNCTION) return 4;
+    if (a instanceof Types.VOID) return 0;
+    if (a instanceof Types.ARRAY) return sizeOf(((Types.ARRAY) a).element);
+    if (a instanceof Types.RECORD) {
+      int total = 0;
+      for (Types.RECORD f = (Types.RECORD) a; f != null; f = f.tail) {
+        int fSize = sizeOf(f.fieldType);
+        int align = Math.min(4, Math.max(1, fSize));
+        total = (total + align - 1) & ~(align - 1);
+        total += fSize;
+      }
+      return Math.max(1, (total + 3) & ~3);
+    }
+    return 4;
   }
 
-  private Exp checkOrderable(ExpTy et, int pos) {
-    Type a = et.ty.actual();
-    if (!(a instanceof Types.INT
-          || a instanceof Types.STRING))
-      error(pos, "integer or string required");
-    return et.exp;
+  private Type resolveTypeString(String raw, int pos) {
+  if (raw == null) return INT;
+  String s = raw.trim();
+  int arrayDepth = 0;
+  while (s.endsWith("]")) {
+    int open = s.lastIndexOf('[');
+    if (open < 0) break;
+    arrayDepth++;
+    s = s.substring(0, open).trim();
+  }
+  int ptrDepth = 0;
+  while (s.endsWith("*")) {
+    ptrDepth++;
+    s = s.substring(0, s.length() - 1).trim();
+  }
+  String[] tokens = s.split("\\s+");
+  String baseName = tokens[tokens.length - 1];
+  Type base;
+  if (baseName.equals("int") || baseName.equals("long") || baseName.equals("short") || baseName.equals("unsigned") || baseName.equals("signed")) {
+    base = INT;
+  } else if (baseName.equals("char")) {
+    base = CHAR;
+  } else if (baseName.equals("void")) {
+    base = VOID;
+  } else if (baseName.equals("string")) {
+    base = STRING;
+  } else {
+    Type found = (Type) env.tenv.get(Symbol.symbol(baseName));
+    if (found != null) base = found;
+    else {
+      error(pos, "unknown type: " + baseName);
+      base = INT;
+    }
+  }
+  for (int i = 0; i < ptrDepth; i++) base = new Types.POINTER(base);
+  for (int i = 0; i < arrayDepth; i++) base = new Types.ARRAY(base);
+  return base;
+}
+  private boolean isNumeric(Type t) {
+    Type a = t.actual();
+    return (a instanceof Types.INT) || (a instanceof Types.CHAR);
+  }
+
+  private boolean isPointer(Type t) {
+    Type a = t.actual();
+    return (a instanceof Types.POINTER) || (a instanceof Types.ARRAY) || (a instanceof Types.STRING);
+  }
+
+  private Type elementType(Type t) {
+    Type a = t.actual();
+    if (a instanceof Types.POINTER) return ((Types.POINTER) a).element;
+    if (a instanceof Types.ARRAY) return ((Types.ARRAY) a).element;
+    if (a instanceof Types.STRING) return CHAR;
+    return INT;
+  }
+
+  private boolean compatible(Type target, Type source) {
+    Type a = target.actual();
+    Type b = source.actual();
+    if (a == b) return true;
+    if (isNumeric(a) && isNumeric(b)) return true;
+    if (a instanceof Types.POINTER && b instanceof Types.NIL) return true;
+    if (a instanceof Types.POINTER && b instanceof Types.POINTER) {
+      Type ea = ((Types.POINTER) a).element.actual();
+      Type eb = ((Types.POINTER) b).element.actual();
+      if (ea instanceof Types.VOID || eb instanceof Types.VOID) return true;
+      return compatible(ea, eb);
+    }
+    if (a instanceof Types.POINTER && (b instanceof Types.ARRAY || b instanceof Types.STRING)) return true;
+    if (a instanceof Types.STRING && (b instanceof Types.POINTER || b instanceof Types.STRING)) return true;
+    return a.coerceTo(b);
+  }
+
+  private void transTopDec(Absyn.Dec d) {
+    if (d == null) return;
+    if (d instanceof Absyn.TypedefDecl) {
+      Absyn.TypedefDecl td = (Absyn.TypedefDecl) d;
+      Type t = resolveTypeString(td.type, td.pos);
+      Types.NAME name = new Types.NAME(td.alias);
+      name.bind(t);
+      env.tenv.put(td.alias, name);
+    } else if (d instanceof Absyn.StructUnionDecl) {
+      transStructUnion((Absyn.StructUnionDecl) d);
+    } else if (d instanceof Absyn.EnumDecl) {
+      Absyn.EnumDecl ed = (Absyn.EnumDecl) d;
+      if (ed.name != null) {
+        Types.NAME name = new Types.NAME(ed.name);
+        name.bind(INT);
+        env.tenv.put(ed.name, name);
+      }
+      for (Absyn.ExpList m = ed.members; m != null; m = m.tail) {
+        if (m.head instanceof Absyn.EnumMemberExp) {
+          env.venv.put(((Absyn.EnumMemberExp) m.head).name, new VarEntry(INT, null));
+        }
+      }
+    } else if (d instanceof Absyn.VarDecl) {
+      transGlobalVar((Absyn.VarDecl) d);
+    } else if (d instanceof Absyn.FunPrototypeDecl) {
+      Absyn.FunPrototypeDecl fp = (Absyn.FunPrototypeDecl) d;
+      Type ret = resolveTypeString(fp.type, fp.pos);
+      Types.RECORD formals = buildParamRecord(fp.parameters, fp.pos);
+      if (env.venv.get(fp.name) == null) {
+        env.venv.put(fp.name, new FunEntry(new Label(fp.name.toString()), formals, ret, false));
+      }
+    } else if (d instanceof Absyn.FunDecl) {
+      transFunDecl((Absyn.FunDecl) d);
+    }
+  }
+
+  private void transStructUnion(Absyn.StructUnionDecl sd) {
+    Types.NAME structName = null;
+    if (sd.name != null) {
+      structName = new Types.NAME(sd.name);
+      env.tenv.put(sd.name, structName);
+    }
+    Types.RECORD head = null, tail = null;
+    for (Absyn.DecList fl = sd.fields; fl != null; fl = fl.tail) {
+      if (fl.head instanceof Absyn.VarDecl) {
+        Absyn.VarDecl f = (Absyn.VarDecl) fl.head;
+        Type ft = resolveTypeString(f.type, f.pos);
+        Types.RECORD node = new Types.RECORD(f.name, ft, null);
+        if (head == null) head = tail = node;
+        else tail = tail.tail = node;
+      }
+    }
+    if (structName != null) structName.bind(head);
+  }
+
+  private void transGlobalVar(Absyn.VarDecl vd) {
+    Type ty = resolveTypeString(vd.type, vd.pos);
+    int bytes = sizeOf(ty);
+    Label lab = new Label(vd.name.toString());
+    Access acc =  new Access(null, level.frame.allocLocal(true));
+    env.venv.put(vd.name, new VarEntry(ty, acc));
+    if (vd.initializer != null) {
+      ExpTy init = transExp(vd.initializer);
+      if (!compatible(ty, init.ty)) error(vd.pos, "incompatible initializer type for " + vd.name);
+    }
+  }
+
+  private Types.RECORD buildParamRecord(Absyn.ExpList params, int pos) {
+    Types.RECORD head = null, tail = null;
+    int idx = 0;
+    for (Absyn.ExpList p = params; p != null; p = p.tail) {
+      if (p.head instanceof Absyn.ParamExp) {
+        Absyn.ParamExp pe = (Absyn.ParamExp) p.head;
+        Type pt = resolveTypeString(pe.type, pe.pos);
+        if (pt.actual() instanceof Types.VOID && params.tail == null && pe.name == null) return null;
+        Symbol sym = (pe.name != null) ? Symbol.symbol(pe.name) : Symbol.symbol("arg" + idx++);
+        Types.RECORD node = new Types.RECORD(sym, pt, null);
+        if (head == null) head = tail = node;
+        else tail = tail.tail = node;
+      }
+    }
+    return head;
+  }
+
+  private void transFunDecl(Absyn.FunDecl fd) {
+    Type ret = resolveTypeString(fd.type, fd.pos);
+    Types.RECORD formals = buildParamRecord(fd.parameters, fd.pos);
+    Label fnLabel = new Label(fd.name.toString());
+
+    Entry existing = (Entry) env.venv.get(fd.name);
+    if (existing instanceof FunEntry && ((FunEntry) existing).isDefined) {
+      error(fd.pos, "redefinition of function " + fd.name);
+    }
+    env.venv.put(fd.name, new FunEntry(fnLabel, formals, ret, true));
+
+    Util.BoolList esc = null, escTail = null;
+    for (Absyn.ExpList p = fd.parameters; p != null; p = p.tail) {
+      if (p.head instanceof Absyn.ParamExp) {
+        Absyn.ParamExp pe = (Absyn.ParamExp) p.head;
+        if (resolveTypeString(pe.type, pe.pos).actual() instanceof Types.VOID && fd.parameters.tail == null && pe.name == null) break;
+        Util.BoolList node = new Util.BoolList(pe.escape, null);
+        if (esc == null) esc = escTail = node;
+        else escTail = escTail.tail = node;
+      }
+    }
+
+    Level fnLevel = new Level(level, fd.name, esc);
+    env.venv.beginScope();
+    env.tenv.beginScope();
+
+    AccessList accList = fnLevel.formals;
+    Types.RECORD rec = formals;
+    while (rec != null && accList != null) {
+      env.venv.put(rec.fieldName, new VarEntry(rec.fieldType, accList.head));
+      rec = rec.tail;
+      accList = accList.tail;
+    }
+
+    Semant bodySemant = new Semant(env, translate, fnLevel);
+    bodySemant.currentReturnType = ret;
+    Exp bodyExp = bodySemant.transStm(fd.body);
+    translate.procEntryExit(fnLevel, bodyExp);
+
+    env.tenv.endScope();
+    env.venv.endScope();
+  }
+
+  private Exp transStm(Absyn.Stm s) {
+    if (s == null) return translate.NilExp();
+    if (s instanceof Absyn.CompoundStm) {
+      Absyn.CompoundStm cs = (Absyn.CompoundStm) s;
+      env.venv.beginScope();
+      env.tenv.beginScope();
+      ExpList listHead = new ExpList(null, null), tail = listHead;
+      for (Absyn.DecList d = cs.declarations; d != null; d = d.tail) {
+        Exp decExp = transLocalDec(d.head);
+        if (decExp != null) tail = tail.tail = new ExpList(decExp, null);
+      }
+      for (Absyn.StmList st = cs.statements; st != null; st = st.tail) {
+        Exp stmExp = transStm(st.head);
+        if (stmExp != null) tail = tail.tail = new ExpList(stmExp, null);
+      }
+      env.tenv.endScope();
+     return translate.SeqExp(listHead.tail);
+    }
+    if (s instanceof Absyn.ExpStm) {
+      Absyn.ExpStm es = (Absyn.ExpStm) s;
+      return (es.exp == null) ? translate.NilExp() : transExp(es.exp).exp;
+    }
+    if (s instanceof Absyn.IfStm) {
+      Absyn.IfStm is = (Absyn.IfStm) s;
+      ExpTy cond = transExp(is.condition);
+      Exp thenExp = transStm(is.thenStm);
+      Exp elseExp = (is.elseStm != null) ? transStm(is.elseStm) : null;
+      return translate.IfExp(cond.exp, thenExp, elseExp);
+    }
+    if (s instanceof Absyn.WhileStm) {
+      Absyn.WhileStm ws = (Absyn.WhileStm) s;
+      Label done = new Label();
+      Label oldBreak = breakLabel, oldCont = continueLabel;
+      breakLabel = done;
+      continueLabel = new Label();
+      ExpTy cond = transExp(ws.condition);
+      Exp body = transStm(ws.body);
+      breakLabel = oldBreak;
+      continueLabel = oldCont;
+      return translate.WhileExp(cond.exp, body, done);
+    }
+    if (s instanceof Absyn.DoWhileStm) {
+      Absyn.DoWhileStm ds = (Absyn.DoWhileStm) s;
+      Label done = new Label();
+      Label oldBreak = breakLabel, oldCont = continueLabel;
+      breakLabel = done;
+      continueLabel = new Label();
+      Exp body = transStm(ds.body);
+      ExpTy cond = transExp(ds.condition);
+      breakLabel = oldBreak;
+      continueLabel = oldCont;
+      return translate.DoWhileExp(body, cond.exp, done);
+    }
+    if (s instanceof Absyn.ForLoop) {
+      Absyn.ForLoop fl = (Absyn.ForLoop) s;
+      Label stepLab = new Label(), doneLab = new Label();
+      Label oldBreak = breakLabel, oldCont = continueLabel;
+      breakLabel = doneLab;
+      continueLabel = stepLab;
+      Exp initExp = transStm(fl.initialization);
+      Exp condExp = (fl.condition != null) ? transStm(fl.condition) : translate.IntExp(1);
+      Exp incExp = (fl.increment != null) ? transExp(fl.increment).exp : translate.NilExp();
+      Exp bodyExp = transStm(fl.body);
+      breakLabel = oldBreak;
+      continueLabel = oldCont;
+      return translate.ForExp(initExp, condExp, incExp, bodyExp, stepLab, doneLab);
+    }
+    if (s instanceof Absyn.ReturnStm) {
+      Absyn.ReturnStm rs = (Absyn.ReturnStm) s;
+      if (rs.value == null) {
+        if (!(currentReturnType.actual() instanceof Types.VOID)) error(rs.pos, "non-void function must return a value");
+        return translate.NilExp();
+      }
+      ExpTy retVal = transExp(rs.value);
+      if (!compatible(currentReturnType, retVal.ty)) error(rs.pos, "incompatible return type");
+      return retVal.exp;
+    }
+    if (s instanceof Absyn.BreakStm) {
+      if (breakLabel == null) error(s.pos, "break statement not within loop");
+      return translate.NilExp();
+    }
+    if (s instanceof Absyn.ContinueStm) {
+      if (continueLabel == null) error(s.pos, "continue statement not within loop");
+      return translate.NilExp();
+    }
+    return translate.Error();
+  }
+
+  private Exp transLocalDec(Absyn.Dec d) {
+    if (d instanceof Absyn.VarDecl) {
+      Absyn.VarDecl vd = (Absyn.VarDecl) d;
+      Type ty = resolveTypeString(vd.type, vd.pos);
+      int bytes = sizeOf(ty);
+      Access acc = level.allocLocal(vd.escape);
+      env.venv.put(vd.name, new VarEntry(ty, acc));
+      if (vd.initializer != null) {
+        ExpTy init = transExp(vd.initializer);
+        if (!compatible(ty, init.ty)) error(vd.pos, "incompatible initializer for " + vd.name);
+        Exp lhs = translate.SimpleVar(acc, level, bytes);
+        if (ty.actual() instanceof Types.RECORD) return translate.StructAssignExp(lhs, init.exp, bytes);
+        return translate.AssignExp(lhs, init.exp);
+      }
+      return null;
+    }
+    transTopDec(d);
+    return null;
   }
 
   ExpTy transExp(Absyn.Exp e) {
-    ExpTy result;
-
-    if (e == null)
-      return new ExpTy(translate.Error(), VOID);
-    else if (e instanceof Absyn.VarExp)
-      result = transExp((Absyn.VarExp)e);
-    else if (e instanceof Absyn.NilExp)
-      result = transExp((Absyn.NilExp)e);
-    else if (e instanceof Absyn.IntExp)
-      result = transExp((Absyn.IntExp)e);
-    else if (e instanceof Absyn.StringExp)
-      result = transExp((Absyn.StringExp)e);
-    else if (e instanceof Absyn.CallExp)
-      result = transExp((Absyn.CallExp)e);
-    else if (e instanceof Absyn.OpExp)
-      result = transExp((Absyn.OpExp)e);
-    else if (e instanceof Absyn.RecordExp)
-      result = transExp((Absyn.RecordExp)e);
-    else if (e instanceof Absyn.SeqExp)
-      result = transExp((Absyn.SeqExp)e);
-    else if (e instanceof Absyn.AssignExp)
-      result = transExp((Absyn.AssignExp)e);
-    else if (e instanceof Absyn.IfExp)
-      result = transExp((Absyn.IfExp)e);
-    else if (e instanceof Absyn.WhileExp)
-      result = transExp((Absyn.WhileExp)e);
-    else if (e instanceof Absyn.ForExp)
-      result = transExp((Absyn.ForExp)e);
-    else if (e instanceof Absyn.BreakExp)
-      result = transExp((Absyn.BreakExp)e);
-    else if (e instanceof Absyn.LetExp)
-      result = transExp((Absyn.LetExp)e);
-    else if (e instanceof Absyn.ArrayExp)
-      result = transExp((Absyn.ArrayExp)e);
-    else throw new Error("Semant.transExp");
-    e.type = result.ty;
-    return result;
-  }
-
-  ExpTy transExp(Absyn.VarExp e) {
-    return transVar(e.var);
-  }
-
-  ExpTy transVar(Absyn.Var v) {
-    return transVar(v, false);
-  }
-
-  ExpTy transVar(Absyn.Var v, boolean lhs) {
-    if (v instanceof Absyn.SimpleVar)
-      return transVar((Absyn.SimpleVar)v, lhs);
-    if (v instanceof Absyn.FieldVar)
-      return transVar((Absyn.FieldVar)v);
-    if (v instanceof Absyn.SubscriptVar)
-      return transVar((Absyn.SubscriptVar)v);
-    throw new Error("Semant.transVar");
-  }
-
-  ExpTy transVar(Absyn.SimpleVar v, boolean lhs) {
-    Entry x = (Entry)env.venv.get(v.name);
-    if (x instanceof VarEntry) {
-      VarEntry ent = (VarEntry)x;
-      if (lhs && ent instanceof LoopVarEntry)
-        error(v.pos, "assignment to loop index");
-      return new ExpTy(translate.SimpleVar(ent.access, level), ent.ty);
-    }
-    error(v.pos, "undeclared variable: " + v.name);
-    return new ExpTy(translate.Error(), VOID);
-  }
-
-  ExpTy transVar(Absyn.FieldVar v) {
-    ExpTy var = transVar(v.var);
-    Type actual = var.ty.actual();
-    if (actual instanceof Types.RECORD) {
-      int count = 0;
-      for (Types.RECORD field = (Types.RECORD)actual;
-           field != null;
-           field = field.tail) {
-        if (field.fieldName == v.field)
-          return new ExpTy(translate.FieldVar(var.exp, count),
-                           field.fieldType);
-        ++count;
+    if (e == null) return new ExpTy(translate.NilExp(), VOID);
+    ExpTy res;
+    if (e instanceof Absyn.IntExp) res = new ExpTy(translate.IntExp(((Absyn.IntExp) e).value), INT);
+    else if (e instanceof Absyn.CharExp) {
+      String v = ((Absyn.CharExp) e).value;
+      res = new ExpTy(translate.IntExp((v != null && v.length() > 0) ? v.charAt(0) : 0), CHAR);
+    } else if (e instanceof Absyn.StringExp) res = new ExpTy(translate.StringExp(((Absyn.StringExp) e).value), new Types.POINTER(CHAR));
+    else if (e instanceof Absyn.NilExp) res = new ExpTy(translate.NilExp(), NIL);
+    else if (e instanceof Absyn.VarExp) res = transVar(((Absyn.VarExp) e).var);
+    else if (e instanceof Absyn.MemberExp) res = transMember((Absyn.MemberExp) e);
+    else if (e instanceof Absyn.ArrayRefExp) {
+      Absyn.ArrayRefExp ar = (Absyn.ArrayRefExp) e;
+      ExpTy arr = transExp(ar.array), idx = transExp(ar.index);
+      Type elemTy = elementType(arr.ty);
+      res = new ExpTy(translate.SubscriptVar(arr.exp, idx.exp, sizeOf(elemTy)), elemTy);
+    } else if (e instanceof Absyn.UnaryOpExp) res = transUnary((Absyn.UnaryOpExp) e);
+    else if (e instanceof Absyn.AssignExp) res = transAssign((Absyn.AssignExp) e);
+    else if (e instanceof Absyn.OpExp) res = transOp((Absyn.OpExp) e);
+    else if (e instanceof Absyn.CallExp) res = transCall((Absyn.CallExp) e);
+    else if (e instanceof Absyn.CastExp) {
+      Absyn.CastExp ce = (Absyn.CastExp) e;
+      res = new ExpTy(transExp(ce.expression).exp, resolveTypeString(ce.targetType, ce.pos));
+    } else if (e instanceof Absyn.SizeofExp) {
+      Absyn.SizeofExp se = (Absyn.SizeofExp) e;
+      Type t = (se.type != null) ? resolveTypeString(se.type, se.pos) : transExp(se.expression).ty;
+      res = new ExpTy(translate.IntExp(sizeOf(t)), INT);
+    } else if (e instanceof Absyn.CondExp) {
+      Absyn.CondExp ce = (Absyn.CondExp) e;
+      ExpTy cond = transExp(ce.condition), tExp = transExp(ce.thenExp), fExp = transExp(ce.elseExp);
+      res = new ExpTy(translate.IfExp(cond.exp, tExp.exp, fExp.exp), tExp.ty);
+    } else if (e instanceof Absyn.SeqExp) {
+      Type ty = VOID;
+      ExpList head = new ExpList(null, null), tail = head;
+      for (Absyn.ExpList l = ((Absyn.SeqExp) e).list; l != null; l = l.tail) {
+        ExpTy et = transExp(l.head);
+        ty = et.ty;
+        tail = tail.tail = new ExpList(et.exp, null);
       }
-      error(v.pos, "undeclared field: " + v.field);
-    } else
-      error(v.var.pos, "record required");
-    return new ExpTy(translate.Error(), VOID);
+      res = new ExpTy(translate.SeqExp(head.tail), ty);
+    } else res = new ExpTy(translate.Error(), INT);
+    e.type = res.ty;
+    return res;
   }
 
-  ExpTy transVar(Absyn.SubscriptVar v) {
-    ExpTy var = transVar(v.var);
-    ExpTy index = transExp(v.index);
-    checkInt(index, v.index.pos);
-    Type actual = var.ty.actual();
-    if (actual instanceof Types.ARRAY) {
-      Types.ARRAY array = (Types.ARRAY)actual;
-      return new ExpTy(translate.SubscriptVar(var.exp, index.exp),
-                       array.element);
-    }
-    error(v.var.pos, "array required");
-    return new ExpTy(translate.Error(), VOID);
-  }
-
-  ExpTy transExp(Absyn.NilExp e) {
-    return new ExpTy(translate.NilExp(), NIL);
-  }
-
-  ExpTy transExp(Absyn.IntExp e) {
-  return new ExpTy(translate.IntExp(e.value), INT);
-  }
-
-  ExpTy transExp(Absyn.StringExp e) {
-    return new ExpTy(translate.StringExp(e.value), STRING);
-  }
-
-  ExpTy transExp(Absyn.CallExp e) {
-    Entry x = (Entry)env.venv.get(e.func);
-    if (x instanceof FunEntry) {
-      FunEntry f = (FunEntry)x;
-      ExpList args = transArgs(e.pos, f.formals, e.args);
-      if (f.level == null)
-        return new ExpTy(f.result.coerceTo(VOID)
-                         ? translate.ProcExp(e.func, args, level)
-                         : translate.FunExp(e.func, args, level),
-                         f.result);
-      else
-        return new ExpTy(f.result.coerceTo(VOID)
-                         ? translate.ProcExp(f.level, args, level)
-                         : translate.FunExp(f.level, args, level),
-                         f.result);
-    }
-    error(e.pos, "undeclared function: " + e.func);
-    return new ExpTy(translate.Error(), VOID);
-  }
-
-  private ExpList transArgs(int epos, Types.RECORD formal, Absyn.ExpList args)
-  {
-    if (formal == null) {
-      if (args != null)
-        error(args.head.pos, "too many arguments");
-      return null;
-    }
-    if (args == null) {
-      error(epos, "missing argument for " + formal.fieldName);
-      return null;
-    }
-    ExpTy e = transExp(args.head);
-    if (!e.ty.coerceTo(formal.fieldType))
-      error(args.head.pos, "argument type mismatch");
-    return new ExpList(e.exp, transArgs(epos, formal.tail, args.tail));
-  }
-
-  ExpTy transExp(Absyn.OpExp e) {
-    ExpTy left = transExp(e.left);
-    ExpTy right = transExp(e.right);
-
-    switch (e.oper) {
-    case Absyn.OpExp.PLUS:
-    case Absyn.OpExp.MINUS:
-    case Absyn.OpExp.MUL:
-    case Absyn.OpExp.DIV:
-      checkInt(left, e.left.pos);
-      checkInt(right, e.right.pos);
-      return new ExpTy(translate.OpExp(e.oper, left.exp, right.exp), INT);
-    case Absyn.OpExp.EQ:
-    case Absyn.OpExp.NE:
-      checkComparable(left, e.left.pos);
-      checkComparable(right, e.right.pos);
-      if (STRING.coerceTo(left.ty) && STRING.coerceTo(right.ty))
-        return new ExpTy(translate.StrOpExp(e.oper, left.exp, right.exp), INT);
-      else if (!left.ty.coerceTo(right.ty) && !right.ty.coerceTo(left.ty))
-        error(e.pos, "incompatible operands to equality operator");
-      return new ExpTy(translate.OpExp(e.oper, left.exp, right.exp), INT);
-    case Absyn.OpExp.LT:
-    case Absyn.OpExp.LE:
-    case Absyn.OpExp.GT:
-    case Absyn.OpExp.GE:
-      checkOrderable(left, e.left.pos);
-      checkOrderable(right, e.right.pos);
-      if (STRING.coerceTo(left.ty) && STRING.coerceTo(right.ty))
-        return new ExpTy(translate.StrOpExp(e.oper, left.exp, right.exp), INT);
-      else if (!left.ty.coerceTo(right.ty) && !right.ty.coerceTo(left.ty))
-        error(e.pos, "incompatible operands to inequality operator");
-      return new ExpTy(translate.OpExp(e.oper, left.exp, right.exp), INT);
-    default:
-      throw new Error("unknown operator");
-    }
-  }
-
-  ExpTy transExp(Absyn.RecordExp e) {
-    Types.NAME name = (Types.NAME)env.tenv.get(e.typ);
-    if (name != null) {
-      Type actual = name.actual();
-      if (actual instanceof Types.RECORD) {
-        Types.RECORD r = (Types.RECORD)actual;
-        return new ExpTy(translate.RecordExp(transFields(e.pos, r, e.fields)),
-                         name);
+  private ExpTy transVar(Absyn.Var v) {
+    if (v instanceof Absyn.SimpleVar) {
+      Absyn.SimpleVar sv = (Absyn.SimpleVar) v;
+      Entry x = (Entry) env.venv.get(sv.name);
+      if (x instanceof VarEntry) {
+        VarEntry ve = (VarEntry) x;
+        if (ve.access == null) return new ExpTy(translate.IntExp(0), ve.ty);
+        return new ExpTy(translate.SimpleVar(ve.access, level, sizeOf(ve.ty)), ve.ty);
       }
-      error(e.pos, "record type required");
-    } else
-      error(e.pos, "undeclared type: " + e.typ);
-    return new ExpTy(translate.Error(), VOID);
-  }
-
-  private ExpList transFields(int epos, Types.RECORD f, Absyn.FieldExpList exp)
-  {
-    if (f == null) {
-      if (exp != null)
-        error(exp.pos, "too many expressions");
-      return null;
+      if (x instanceof FunEntry) {
+        FunEntry fe = (FunEntry) x;
+        return new ExpTy(translate.IntExp(0), new Types.FUNCTION(fe.formals, fe.result));
+      }
+      error(sv.pos, "undeclared identifier: " + sv.name);
+      return new ExpTy(translate.Error(), INT);
     }
-    if (exp == null) {
-      error(epos, "missing expression for " + f.fieldName);
-      return null;
+    if (v instanceof Absyn.FieldVar) {
+      Absyn.FieldVar fv = (Absyn.FieldVar) v;
+      return lookupStructField(transVar(fv.var), fv.field, false, fv.pos);
     }
-    ExpTy e = transExp(exp.init);
-    if (exp.name != f.fieldName)
-      error(exp.pos, "field name mismatch");
-    if (!e.ty.coerceTo(f.fieldType))
-      error(exp.pos, "field type mismatch");
-    return new ExpList(e.exp, transFields(epos, f.tail, exp.tail));
-  }
-
-  ExpTy transExp(Absyn.SeqExp e) {
-    Type type = VOID;
-    ExpList head = new ExpList(null, null), prev = head;
-    for (Absyn.ExpList exp = e.list; exp != null; exp = exp.tail) {
-      ExpTy et = transExp(exp.head);
-      type = et.ty;
-      prev = prev.tail = new ExpList(et.exp, null);
+    if (v instanceof Absyn.SubscriptVar) {
+      Absyn.SubscriptVar sv = (Absyn.SubscriptVar) v;
+      ExpTy base = transVar(sv.var), idx = transExp(sv.index);
+      Type elemTy = elementType(base.ty);
+      return new ExpTy(translate.SubscriptVar(base.exp, idx.exp, sizeOf(elemTy)), elemTy);
     }
-    return new ExpTy(translate.SeqExp(head.tail), type);
+    return new ExpTy(translate.Error(), INT);
   }
 
-  ExpTy transExp(Absyn.AssignExp e) {
-    ExpTy var = transVar(e.var, true);
-    ExpTy exp = transExp(e.exp);
-    if (!exp.ty.coerceTo(var.ty))
-      error(e.pos, "assignment type mismatch");
-    return new ExpTy(translate.AssignExp(var.exp, exp.exp), VOID);
+  private ExpTy transMember(Absyn.MemberExp me) {
+    return lookupStructField(transExp(me.target), me.member, me.throughPointer, me.pos);
   }
 
-  ExpTy transExp(Absyn.IfExp e) {
-    ExpTy test = transExp(e.test);
-    checkInt(test, e.test.pos);
-    ExpTy thenclause = transExp(e.thenclause);
-    ExpTy elseclause = transExp(e.elseclause);
-    if (!thenclause.ty.coerceTo(elseclause.ty)
-        && !elseclause.ty.coerceTo(thenclause.ty))
-      error(e.pos, "result type mismatch");
-    return new ExpTy(translate.IfExp(test.exp, thenclause.exp, elseclause.exp),
-                     elseclause.ty);
-  }
-
-  ExpTy transExp(Absyn.WhileExp e) {
-    ExpTy test = transExp(e.test);
-    checkInt(test, e.test.pos);
-    LoopSemant loop = new LoopSemant(env, translate, level);
-    ExpTy body = loop.transExp(e.body);
-    if (!body.ty.coerceTo(VOID))
-      error(e.body.pos, "result type mismatch");
-    return new ExpTy(translate.WhileExp(test.exp, body.exp, loop.done), VOID);
-  }
-
-  ExpTy transExp(Absyn.ForExp e) {
-    ExpTy lo = transExp(e.var.init);
-    checkInt(lo, e.var.pos);
-    ExpTy hi = transExp(e.hi);
-    checkInt(hi, e.hi.pos);
-    env.venv.beginScope();
-    Access access = level.allocLocal(e.var.escape);
-    e.var.entry = new LoopVarEntry(access, INT);
-    env.venv.put(e.var.name, e.var.entry);
-    LoopSemant loop = new LoopSemant(env, translate, level);
-    ExpTy body = loop.transExp(e.body);
-    env.venv.endScope();
-    if (!body.ty.coerceTo(VOID))
-      error(e.body.pos, "result type mismatch");
-    return
-      new ExpTy(translate.ForExp(access, lo.exp, hi.exp, body.exp, loop.done),
-                VOID);
-  }
-
-  ExpTy transExp(Absyn.BreakExp e) {
-    error(e.pos, "break outside loop");
-    return new ExpTy(null, VOID);
-  }
-
-  ExpTy transExp(Absyn.LetExp e) {
-    env.venv.beginScope();
-    env.tenv.beginScope();
-    ExpList head = new ExpList(null, null), prev = head;
-    for (Absyn.DecList d = e.decs; d != null; d = d.tail) {
-      prev = prev.tail = new ExpList(transDec(d.head), null);
+  private ExpTy lookupStructField(ExpTy base, Symbol fieldName, boolean isArrow, int pos) {
+    Type t = base.ty.actual();
+    if (isArrow) {
+      if (t instanceof Types.POINTER) t = ((Types.POINTER) t).element.actual();
+      else {
+        error(pos, "pointer to struct required for '->'");
+        return new ExpTy(translate.Error(), INT);
+      }
     }
-    ExpTy body = transExp(e.body);
-    env.venv.endScope();
-    env.tenv.endScope();
-    return new ExpTy(translate.LetExp(head.tail, body.exp), body.ty);
+    if (t instanceof Types.RECORD) {
+      int offset = 0;
+      for (Types.RECORD f = (Types.RECORD) t; f != null; f = f.tail) {
+        int fSize = sizeOf(f.fieldType);
+        int align = Math.min(4, Math.max(1, fSize));
+        offset = (offset + align - 1) & ~(align - 1);
+        if (f.fieldName == fieldName) return new ExpTy(translate.FieldVar(base.exp, offset, fSize, isArrow), f.fieldType);
+        offset += fSize;
+      }
+      error(pos, "no member named '" + fieldName + "'");
+    } else error(pos, "struct or union required");
+    return new ExpTy(translate.Error(), INT);
   }
 
-  ExpTy transExp(Absyn.ArrayExp e) {
-    Types.NAME name = (Types.NAME)env.tenv.get(e.typ);
-    ExpTy size = transExp(e.size);
-    ExpTy init = transExp(e.init);
-    checkInt(size, e.size.pos);
-    if (name != null) {
-      Type actual = name.actual();
-      if (actual instanceof Types.ARRAY) {
-        Types.ARRAY array = (Types.ARRAY)actual;
-        if (!init.ty.coerceTo(array.element))
-          error(e.init.pos, "element type mismatch");
-        return new ExpTy(translate.ArrayExp(size.exp, init.exp), name);
-      } else
-        error(e.pos, "array type required");
-    } else
-      error(e.pos, "undeclared type: " + e.typ);
-    return new ExpTy(translate.Error(), VOID);
-  }
-
-  Exp transDec(Absyn.Dec d) {
-    if (d instanceof Absyn.VarDec)
-      return transDec((Absyn.VarDec)d);
-    if (d instanceof Absyn.TypeDec)
-      return transDec((Absyn.TypeDec)d);
-    if (d instanceof Absyn.FunctionDec)
-      return transDec((Absyn.FunctionDec)d);
-    throw new Error("Semant.transDec");
-  }
-
-  Exp transDec(Absyn.VarDec d) {
-    ExpTy init = transExp(d.init);
-    Type type;
-    if (d.typ == null) {
-      if (init.ty.coerceTo(NIL))
-        error(d.pos, "record type required");
-      type = init.ty;
-    } else {
-      type = transTy(d.typ);
-      if (!init.ty.coerceTo(type))
-        error(d.pos, "assignment type mismatch");
+  private ExpTy transUnary(Absyn.UnaryOpExp ue) {
+    ExpTy inner = transExp(ue.exp);
+    switch (ue.oper) {
+      case Absyn.UnaryOpExp.ADDR_OF: return new ExpTy(translate.AddressOf(inner.exp), new Types.POINTER(inner.ty));
+      case Absyn.UnaryOpExp.DEREF: {
+        Type targetTy = elementType(inner.ty);
+        return new ExpTy(translate.DerefVar(inner.exp, sizeOf(targetTy)), targetTy);
+      }
+      case Absyn.UnaryOpExp.NEG: return new ExpTy(translate.OpExp(Absyn.OpExp.MINUS, translate.IntExp(0), inner.exp), INT);
+      case Absyn.UnaryOpExp.POS: return inner;
+      case Absyn.UnaryOpExp.NOT: return new ExpTy(translate.OpExp(Absyn.OpExp.EQ, inner.exp, translate.IntExp(0)), INT);
+      case Absyn.UnaryOpExp.PRE_INC:
+      case Absyn.UnaryOpExp.POST_INC: {
+        int step = isPointer(inner.ty) ? sizeOf(elementType(inner.ty)) : 1;
+        return new ExpTy(translate.AssignExp(inner.exp, translate.OpExp(Absyn.OpExp.PLUS, inner.exp, translate.IntExp(step))), inner.ty);
+      }
+      case Absyn.UnaryOpExp.PRE_DEC:
+      case Absyn.UnaryOpExp.POST_DEC: {
+        int step = isPointer(inner.ty) ? sizeOf(elementType(inner.ty)) : 1;
+        return new ExpTy(translate.AssignExp(inner.exp, translate.OpExp(Absyn.OpExp.MINUS, inner.exp, translate.IntExp(step))), inner.ty);
+      }
+      default: return inner;
     }
-    Access access = level.allocLocal(d.escape);
-    d.entry = new VarEntry(access, type);
-    env.venv.put(d.name, d.entry);
-    return translate.VarDec(access, init.exp);
   }
 
-  Exp transDec(Absyn.TypeDec d) {
-    // 1st pass - handles the type headers
-    // Using a local hashtable, check if there are two types
-    // with the same name in the same (consecutive) batch
-    // of mutually recursive types. See test38.tig!
-    Hashtable hash = new Hashtable();
-    for (Absyn.TypeDec type = d; type != null; type = type.next) {
-      if (hash.put(type.name, type.name) != null)
-        error(type.pos, "type redeclared");
-      type.entry = new Types.NAME(type.name);
-      env.tenv.put(type.name, type.entry);
+  private ExpTy transAssign(Absyn.AssignExp ae) {
+     ExpTy lhs = (ae.var != null) ? transVar(ae.var) : transExp(ae.target);
+    ExpTy rhs = transExp(ae.exp);
+    if (!compatible(lhs.ty, rhs.ty)) error(ae.pos, "incompatible assignment types");
+    if (lhs.ty.actual() instanceof Types.RECORD) return new ExpTy(translate.StructAssignExp(lhs.exp, rhs.exp, sizeOf(lhs.ty)), lhs.ty);
+    return new ExpTy(translate.AssignExp(lhs.exp, rhs.exp), lhs.ty);
+  }
+
+  private ExpTy transOp(Absyn.OpExp oe) {
+    ExpTy left = transExp(oe.left), right = transExp(oe.right);
+    if (oe.oper == Absyn.OpExp.PLUS || oe.oper == Absyn.OpExp.MINUS) {
+      if (isPointer(left.ty) && isNumeric(right.ty)) return new ExpTy(translate.PtrArithExp(oe.oper, left.exp, right.exp, sizeOf(elementType(left.ty))), left.ty);
+      if (oe.oper == Absyn.OpExp.MINUS && isPointer(left.ty) && isPointer(right.ty)) return new ExpTy(translate.PtrDiffExp(left.exp, right.exp, sizeOf(elementType(left.ty))), INT);
     }
+    int op = (oe.oper > Absyn.OpExp.GE) ? Absyn.OpExp.PLUS : oe.oper;
+    return new ExpTy(translate.OpExp(op, left.exp, right.exp), INT);
+  }
 
-    // 2nd pass - handles the type bodies
-    for (Absyn.TypeDec type = d; type != null; type = type.next) {
-      Types.NAME name = (Types.NAME)type.entry;
-      name.bind(transTy(type.ty));
+  private ExpTy transCall(Absyn.CallExp ce) {
+    ExpList argHead = new ExpList(null, null), argTail = argHead;
+    for (Absyn.ExpList a = ce.args; a != null; a = a.tail) {
+      argTail = argTail.tail = new ExpList(transExp(a.head).exp, null);
     }
-
-    // check for illegal cycle in type declarations
-    for (Absyn.TypeDec type = d; type != null; type = type.next) {
-      Types.NAME name = (Types.NAME)type.entry;
-      if (name.isLoop())
-        error(type.pos, "illegal type cycle");
+    if (ce.func != null) {
+      Entry x = (Entry) env.venv.get(ce.func);
+      if (x instanceof FunEntry) {
+        FunEntry fe = (FunEntry) x;
+        boolean isVoid = fe.result.actual() instanceof Types.VOID;
+        return new ExpTy(isVoid ? translate.ProcExp(fe.label, argHead.tail) : translate.FunExp(fe.label, argHead.tail), fe.result);
+      }
+      error(ce.pos, "undeclared function: " + ce.func);
+      return new ExpTy(translate.Error(), INT);
     }
-    return translate.TypeDec();
-  }
-
-  Exp transDec(Absyn.FunctionDec d) {
-    // 1st pass - handles the function headers
-    Hashtable hash = new Hashtable();
-    for (Absyn.FunctionDec f = d; f != null; f = f.next) {
-      if (hash.put(f.name, f.name) != null)
-        error(f.pos, "function redeclared");
-      Types.RECORD fields = transTypeFields(new Hashtable(), f.params);
-      Type type = transTy(f.result);
-      Level newLevel = new Level(level, f.name, escapes(f.params), f.leaf);
-      f.entry = new FunEntry(newLevel, fields, type);
-      env.venv.put(f.name, f.entry);
+    ExpTy callee = transExp(ce.callee);
+    Type ct = callee.ty.actual();
+    if (ct instanceof Types.POINTER) ct = ((Types.POINTER) ct).element.actual();
+    if (ct instanceof Types.FUNCTION) {
+      Types.FUNCTION ft = (Types.FUNCTION) ct;
+      return new ExpTy(translate.IndirectCallExp(callee.exp, argHead.tail, ft.result.actual() instanceof Types.VOID), ft.result);
     }
-    // 2nd pass - handles the function bodies
-    for (Absyn.FunctionDec f = d; f != null; f = f.next) {
-      env.venv.beginScope();
-      putTypeFields(f.entry.formals, f.entry.level.formals);
-      Semant fun = new Semant(env, translate, f.entry.level);
-      ExpTy body = fun.transExp(f.body);
-      if (!body.ty.coerceTo(f.entry.result))
-        error(f.body.pos, "result type mismatch");
-      translate.procEntryExit(f.entry.level, body.exp);
-      env.venv.endScope();
-    }
-    return translate.FunctionDec();
-  }
-
-  private Util.BoolList escapes(Absyn.FieldList f) {
-    if (f == null)
-      return null;
-    return new Util.BoolList(f.escape, escapes(f.tail));
-  }
-
-  private Types.RECORD transTypeFields(Hashtable hash, Absyn.FieldList f) {
-    if (f == null)
-      return null;
-    Types.NAME name = (Types.NAME)env.tenv.get(f.typ);
-    if (name == null)
-      error(f.pos, "undeclared type: " + f.typ);
-    if (hash.put(f.name, f.name) != null)
-      error(f.pos, "function parameter/record field redeclared: " + f.name);
-    return new Types.RECORD(f.name, name, transTypeFields(hash, f.tail));
-  }
-
-  private void putTypeFields (Types.RECORD f, AccessList a) {
-    if (f == null)
-      return;
-    env.venv.put(f.fieldName, new VarEntry(a.head, f.fieldType));
-    putTypeFields(f.tail, a.tail);
-  }
-
-  Type transTy(Absyn.Ty t) {
-    if (t instanceof Absyn.NameTy)
-      return transTy((Absyn.NameTy)t);
-    if (t instanceof Absyn.RecordTy)
-      return transTy((Absyn.RecordTy)t);
-    if (t instanceof Absyn.ArrayTy)
-      return transTy((Absyn.ArrayTy)t);
-    throw new Error("Semant.transTy");
-  }
-
-  Type transTy(Absyn.NameTy t) {
-    if (t == null)
-      return VOID;
-    Types.NAME name = (Types.NAME)env.tenv.get(t.name);
-    if (name != null)
-      return name;
-    error(t.pos, "undeclared type: " + t.name);
-    return VOID;
-  }
-
-  Type transTy(Absyn.RecordTy t) {
-    Types.RECORD type = transTypeFields(new Hashtable(), t.fields);
-    if (type != null)
-      return type;
-    return VOID;
-  }
-
-  Type transTy(Absyn.ArrayTy t) {
-    Types.NAME name = (Types.NAME)env.tenv.get(t.typ);
-    if (name != null)
-      return new Types.ARRAY(name);
-    error(t.pos, "undeclared type: " + t.typ);
-    return VOID;
-  }
-}
-
-class LoopSemant extends Semant {
-  Temp.Label done;
-  LoopSemant(Env e, Translate t, Level l) {
-    super(e, t, l);
-    done = new Temp.Label();
-  }
-
-  ExpTy transExp(Absyn.BreakExp e) {
-    return new ExpTy(translate.BreakExp(done), VOID);
+    error(ce.pos, "called object is not a function");
+    return new ExpTy(translate.Error(), INT);
   }
 }
