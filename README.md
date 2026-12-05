@@ -7,6 +7,8 @@ Team Members:
 - Aaron Meche
 - Christopher Brown
 
+
+
 Project Overview
 
 This project extends the original C89 lexical analyzer into a compiler front end and partial backend. It uses Java, JLex, and JavaCUP to parse source code, construct an Abstract Syntax Tree (AST), perform semantic analysis, and translate supported constructs into Tree Intermediate Representation (Tree IR).
@@ -14,7 +16,7 @@ This project extends the original C89 lexical analyzer into a compiler front end
 The project uses Bubble Sort as a demonstration program written in the course's C dialect.
 
 
-Implementation
+Implemention
 
 Implemented:
 
@@ -29,6 +31,7 @@ Global variables: Supports global scalar variables and arrays in translation.
 Global storage allocation: Generates data fragments for global variables. Scalar variables receive storage, and arrays receive storage based on their dimensions and element size.
 
 Tree IR translation: Translates supported expressions and statements into Tree IR, including assignments, arithmetic operations, comparisons, conditional jumps, loops, array accesses, and memory operations.
+
 
 
 Testing
@@ -52,6 +55,7 @@ The generated Tree IR includes:
 -The generated data fragments also allocate storage for the global variables and array.
 
 
+
 Testing Commands
 
 Build the project:
@@ -64,6 +68,8 @@ Generate and display Tree IR:
 
 java -cp ".:/classes/cs4351/cs4351_bau/pub/classes:/classes/cs4351/cs4351_bau/pub/classes/chap4" Translate.Main bubblesort.c
 
+
+
 Contributions
 
 Courtney Platt: helped Developed and extended backend compiler architecture and tested the Bubble Sort program through Tree IR generation.
@@ -73,6 +79,9 @@ Christopher Brown: Created dispatch functions in Semant.java.
 Aaron Meche: Added testing cases and scripts, fixed package declarations, imports, and other syntax errors throughout the project.
 
 Minseo Lee: [Add contribution description.]
+
+
+
 
 imitations and Future Work
 
@@ -89,6 +98,7 @@ Register allocation and the complete code-generation pipeline still need work.
 Runtime execution of the generated Bubble Sort program has not been demonstrated.
 
 Some compiler features and error-recovery behavior remain incomplete.
+
 
 AI usage: 
 Ai was used to help create testcases and debug
