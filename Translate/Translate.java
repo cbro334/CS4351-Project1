@@ -27,6 +27,16 @@ public class Translate {
     return frags;
   }
 
+  public void globalVar(Label lab, int bytes) {
+  DataFrag frag = new DataFrag(
+      ".data\n.align 2\n" +
+      lab.toString() + ":\n.space " + Math.max(1, bytes) + "\n"
+  );
+
+  frag.next = frags;
+  frags = frag;
+}
+
   private static Tree.Exp CONST(int value) {
     return new Tree.CONST(value);
   }
@@ -97,16 +107,27 @@ public class Translate {
 
   //C L-values w/different memory sizes
 
-  //variables types w/explicit bytes
-  public Exp SimpleVar(Access access, Level level, int size) {
-    //global / static variable; no stack frame
-    if (access.home == null) {
-            return new Ex(MEM(access.acc.exp(null), size));
+
+public Exp SimpleVar(Access access, Level level, int size) {
+  // Global variables use static data labels.
+  if (access.home == null) {
+    if (access.label != null) {
+      // Arrays evaluate to their starting address.
+      if (access.isArray)
+        return new Ex(NAME(access.label));
+
+      // Scalars evaluate to the value stored at their address.
+      return new Ex(MEM(NAME(access.label), size));
     }
-    //local variables; in current frame
-    Tree.Exp fp = TEMP(level.frame.FP());
-    return new Ex(access.acc.exp(fp, size));
+
+    throw new IllegalStateException("Global variable has no data label");
   }
+
+  // Local variables use their stack frame.
+  Tree.Exp fp = TEMP(level.frame.FP());
+  return new Ex(access.acc.exp(fp, size));
+}
+
 
   //Struct/Union member access: base_addr + byteOffset, Loaded w/fieldSize
   //isArrow t: ptr ->field, f:(&struct).field
