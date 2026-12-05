@@ -72,13 +72,13 @@ java -cp ".:/classes/cs4351/cs4351_bau/pub/classes:/classes/cs4351/cs4351_bau/pu
 
 Contributions
 
-Courtney Platt: helped Developed and extended backend compiler architecture and tested the Bubble Sort program through Tree IR generation.
+-Courtney Platt: helped Developed and extended backend compiler architecture and tested the Bubble Sort program through Tree IR generation.
 
-Christopher Brown: Created dispatch functions in Semant.java.
+-Christopher Brown: Created dispatch functions in Semant.java.
 
-Aaron Meche: Added testing cases and scripts, fixed package declarations, imports, and other syntax errors throughout the project.
+-Aaron Meche: Added testing cases and scripts, fixed package declarations, imports, and other syntax errors throughout the project.
 
-Minseo Lee: [Add contribution description.]
+-Minseo Lee: [Add contribution description.]
 
 
 
