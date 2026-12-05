@@ -1,5 +1,5 @@
 
-# CSC 4351 Project 1: Lexical Analysis
+# CSC 4351 Project 4: Intermediate Code + Instruction Selection
 
 Team Members:
 - Minseo Lee
@@ -72,9 +72,9 @@ java -cp ".:/classes/cs4351/cs4351_bau/pub/classes:/classes/cs4351/cs4351_bau/pu
 
 Contributions
 
--Courtney Platt: helped Developed and extended backend compiler architecture and tested the Bubble Sort program through Tree IR generation.
+-Courtney Platt: helped developed and extended backend compiler architecture and tested the Bubble Sort program through Tree IR generation.
 
--Christopher Brown: Created dispatch functions in Semant.java.
+-Christopher Brown: assisted in Tree IR generation by adding methods in Translate.Translate and Translate.IfThenElseExp.
 
 -Aaron Meche: Added testing cases and scripts, fixed package declarations, imports, and other syntax errors throughout the project.
 
@@ -83,7 +83,7 @@ Contributions
 
 
 
-imitations and Future Work
+Limitations and Future Work
 
 The project currently demonstrates successful parsing, semantic processing, global variable and array translation, and Tree IR generation for the Bubble Sort test program.
 
