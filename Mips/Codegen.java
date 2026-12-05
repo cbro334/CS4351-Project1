@@ -61,13 +61,34 @@ public class Codegen {
   }
 
   void munchStm(Tree.MOVE s) {
-  }
+    Temp src = munchExp(s.src);
+
+    if (s.dst instanceof Tree.TEMP) {
+        Temp dst = ((Tree.TEMP)s.dst).temp;
+        emit(MOVE("move `d0 `s0", dst, src));
+    }
+    else if (s.dst instanceof Tree.MEM) {
+        Temp addr = munchExp(((Tree.MEM)s.dst).exp);
+        emit(OPER("sw `s0 0(`s1)", null, L(src, L(addr))));
+    }
+    else {
+        throw new Error("Codegen.munchStm: unsupported MOVE destination");
+    }
+}
 
   void munchStm(Tree.UEXP s) {
     munchExp(s.exp);
   }
 
   void munchStm(Tree.JUMP s) {
+	 if (s.exp instanceof Tree.NAME) {
+        Label target = ((Tree.NAME)s.exp).label;
+        emit(OPER("j " + target, null, null, s.targets));
+    }
+    else {
+        Temp target = munchExp(s.exp);
+        emit(OPER("jr `s0", null, L(target), s.targets));
+    }
   }
 
   private static String[] CJUMP = new String[10];
@@ -85,9 +106,20 @@ public class Codegen {
   }
 
   void munchStm(Tree.CJUMP s) {
-  }
+    Temp left = munchExp(s.left);
+    Temp right = munchExp(s.right);
+
+    emit(OPER(CJUMP[s.relop] + " `s0 `s1 " + s.iftrue,
+              null, L(left, L(right)),
+              new LabelList(s.iftrue,
+                  new LabelList(s.iffalse, null))));
+
+    emit(OPER("j " + s.iffalse, null, null,
+              new LabelList(s.iffalse, null)));
+}
 
   void munchStm(Tree.LABEL l) {
+	 emit(new Assem.LABEL(l.label + ":\n", l.label));
   }
 
   Temp munchExp(Tree.Exp s) {
@@ -108,7 +140,9 @@ public class Codegen {
   }
 
   Temp munchExp(Tree.CONST e) {
-    return frame.ZERO;
+    Temp t = new Temp();
+    emit(OPER("li `d0 " + e.value, L(t), null));
+    return t;
   }
 
   Temp munchExp(Tree.NAME e) {
@@ -134,7 +168,7 @@ public class Codegen {
     BINOP[Tree.BINOP.AND    ] = "and";
     BINOP[Tree.BINOP.OR     ] = "or";
     BINOP[Tree.BINOP.LSHIFT ] = "sll";
-    BINOP[Tree.BINOP.RSHIFT ] = "srl";
+   BINOP[Tree.BINOP.RSHIFT ] = "srl";
     BINOP[Tree.BINOP.ARSHIFT] = "sra";
     BINOP[Tree.BINOP.XOR    ] = "xor";
   }
@@ -150,9 +184,16 @@ public class Codegen {
     return shift;
   }
 
-  Temp munchExp(Tree.BINOP e) {
-    return frame.ZERO;
-  }
+ Temp munchExp(Tree.BINOP e) {
+    Temp left = munchExp(e.left);
+    Temp right = munchExp(e.right);
+    Temp result = new Temp();
+
+    emit(OPER(BINOP[e.binop] + " `d0 `s0 `s1",
+              L(result), L(left, L(right))));
+
+    return result;
+}  
 
   Temp munchExp(Tree.MEM e) {
     return frame.ZERO;
