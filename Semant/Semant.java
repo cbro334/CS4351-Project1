@@ -197,17 +197,55 @@ public class Semant {
     if (structName != null) structName.bind(head);
   }
 
-  private void transGlobalVar(Absyn.VarDecl vd) {
+private void transGlobalVar(Absyn.VarDecl vd) {
     Type ty = resolveTypeString(vd.type, vd.pos);
-    int bytes = sizeOf(ty);
     Label lab = new Label(vd.name.toString());
-    Access acc =  new Access(null, level.frame.allocLocal(true));
+
+    int bytes = sizeOf(ty);
+
+    // Calculate the complete storage size for arrays.
+    if (ty.actual() instanceof Types.ARRAY) {
+      Type base = ty.actual();
+
+      while (base.actual() instanceof Types.ARRAY) {
+        base = ((Types.ARRAY) base.actual()).element;
+      }
+
+      int elementSize = sizeOf(base);
+      int count = 1;
+
+      for (int i = 0; i < vd.type.length(); i++) {
+        if (vd.type.charAt(i) == '[') {
+          int end = vd.type.indexOf(']', i);
+
+          if (end > i + 1) {
+            count *= Integer.parseInt(
+                vd.type.substring(i + 1, end)
+            );
+          }
+        }
+      }
+
+      bytes = elementSize * count;
+    }
+
+    Access acc = new Access(
+        lab,
+        ty.actual() instanceof Types.ARRAY
+    );
+
+    translate.globalVar(lab, bytes);
     env.venv.put(vd.name, new VarEntry(ty, acc));
+
     if (vd.initializer != null) {
       ExpTy init = transExp(vd.initializer);
-      if (!compatible(ty, init.ty)) error(vd.pos, "incompatible initializer type for " + vd.name);
+
+      if (!compatible(ty, init.ty)) {
+        error(vd.pos, "incompatible initializer type for " + vd.name);
+      }
     }
-  }
+}
+
 
   private Types.RECORD buildParamRecord(Absyn.ExpList params, int pos) {
     Types.RECORD head = null, tail = null;
@@ -381,7 +419,14 @@ public class Semant {
   ExpTy transExp(Absyn.Exp e) {
     if (e == null) return new ExpTy(translate.NilExp(), VOID);
     ExpTy res;
-    if (e instanceof Absyn.IntExp) res = new ExpTy(translate.IntExp(((Absyn.IntExp) e).value), INT);
+    if (e instanceof Absyn.IntExp) {
+  Absyn.IntExp ie = (Absyn.IntExp) e;
+  int value = (ie.lexeme != null)
+      ? Integer.parseInt(ie.lexeme)
+      : ie.value;
+
+  res = new ExpTy(translate.IntExp(value), INT);
+}
     else if (e instanceof Absyn.CharExp) {
       String v = ((Absyn.CharExp) e).value;
       res = new ExpTy(translate.IntExp((v != null && v.length() > 0) ? v.charAt(0) : 0), CHAR);
