@@ -1,11 +1,20 @@
 package Temp; 
 
 public class Temp {
-	private static int count = 100; 
-	private int num; 
+	private static final java.util.ArrayList<Temp> temps = new java.util.ArrayList<>();
+	public int num;
 
 	public Temp() {
-		num = count++;
+		num = temps.size();
+		temps.add(this);
+	}
+
+	public int key() {
+		return num;
+	}
+
+	public static Temp temp(int num) {
+		return temps.get(num);
 	}
     @Override
 	public String toString() {
