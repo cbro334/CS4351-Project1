@@ -285,6 +285,7 @@ public class Semant {
         if (stmExp != null) tail = tail.tail = new ExpList(stmExp, null);
       }
       env.tenv.endScope();
+      env.venv.endScope();
      return translate.SeqExp(listHead.tail);
     }
     if (s instanceof Absyn.ExpStm) {

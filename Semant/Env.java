@@ -42,8 +42,8 @@ import Types.Type;
     NAME STRING = new NAME(sym("string"));
     STRING.bind(Semant.STRING);
     tenv.put(sym("string"), STRING);
-
-     venv.put(sym("printf"), new FunEntry(new Label("prinf"), RECORD(sym("fmt"),
+  
+     venv.put(sym("printf"), new FunEntry(new Label("printf"), RECORD(sym("fmt"),
          new Types.POINTER(Semant.CHAR)), Semant.INT));
      venv.put(sym("malloc"), new FunEntry(new Label("malloc"), RECORD(sym("size"),
          Semant.INT), new Types.POINTER(Semant.VOID)));
