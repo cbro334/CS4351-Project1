@@ -27,6 +27,7 @@
 	public Temp.Label epilogueLabel() {
 	 return new Temp.Label(name + "_epilogue");
  }    
+ public abstract Temp.TempList registers();
 }
 
 

@@ -243,4 +243,11 @@ public class MipsFrame extends Frame {
   public Assem.InstrList codegen(Tree.Stm stm) {
     return (new Codegen(this)).codegen(stm);
   }
+
+  private final TempList registers = L(callerSaves, L(calleeSaves, L(argRegs, specialRegs)));
+
+  @Override
+  public TempList registers() {
+      return registers;
+  }
 }
