@@ -57,10 +57,12 @@ public class FindEscape {
                 ParamExp parameter = (ParamExp) current.head;
 
                 parameter.escape = false;
-                environment.put(
-                    Symbol.symbol(parameter.name),
-                    new EscapeEntry(parameter)
-                );
+                if (parameter.name != null) {
+                    environment.put(
+                        Symbol.symbol(parameter.name),
+                        new EscapeEntry(parameter)
+                    );
+                }
             }
         }
 

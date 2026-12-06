@@ -8,6 +8,8 @@ class Main {
     Assem.InstrList first = null, last = null;
     for (Tree.StmList s = stms; s != null; s = s.tail) {
       Assem.InstrList i = f.codegen(s.head);
+      if (i == null)
+        continue;
       if (last == null) {
         if (first != null)
           throw new Error("Main.codegen");

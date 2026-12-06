@@ -432,6 +432,7 @@ private void transGlobalVar(Absyn.VarDecl vd) {
       res = new ExpTy(translate.IntExp((v != null && v.length() > 0) ? v.charAt(0) : 0), CHAR);
     } else if (e instanceof Absyn.StringExp) res = new ExpTy(translate.StringExp(((Absyn.StringExp) e).value), new Types.POINTER(CHAR));
     else if (e instanceof Absyn.NilExp) res = new ExpTy(translate.NilExp(), NIL);
+    else if (e instanceof Absyn.ParenExp) res = transExp(((Absyn.ParenExp) e).inner);
     else if (e instanceof Absyn.VarExp) res = transVar(((Absyn.VarExp) e).var);
     else if (e instanceof Absyn.MemberExp) res = transMember((Absyn.MemberExp) e);
     else if (e instanceof Absyn.ArrayRefExp) {
